@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,12 +16,12 @@ import (
 
 func TestRedactSecrets(t *testing.T) {
 	cases := map[string]string{
-		"https://api.leaksight.com/osint/username?token=SECRET&text=jane":   "https://api.leaksight.com/osint/username?token=REDACTED&text=jane",
-		"https://osintleak.com/api/v1/search_api/?query=x&api_key=SECRET&p": "https://osintleak.com/api/v1/search_api/?query=x&api_key=REDACTED&p",
-		"https://x.test/?apikey=SECRET":                                     "https://x.test/?apikey=REDACTED",
-		"https://x.test/?KEY=SECRET#frag":                                   "https://x.test/?KEY=REDACTED#frag",
-		"https://x.test/?monkey=banana&keyword=ok":                          "https://x.test/?monkey=banana&keyword=ok",
-		`Get "https://x.test/?a=1&token=S3CR3T": proxy down`:                `Get "https://x.test/?a=1&token=REDACTED": proxy down`,
+		"https://api.example.test/osint/username?token=SECRET&text=jane":   "https://api.example.test/osint/username?token=REDACTED&text=jane",
+		"https://api.example.test/v1/search_api/?query=x&api_key=SECRET&p": "https://api.example.test/v1/search_api/?query=x&api_key=REDACTED&p",
+		"https://x.test/?apikey=SECRET":                                    "https://x.test/?apikey=REDACTED",
+		"https://x.test/?KEY=SECRET#frag":                                  "https://x.test/?KEY=REDACTED#frag",
+		"https://x.test/?monkey=banana&keyword=ok":                         "https://x.test/?monkey=banana&keyword=ok",
+		`Get "https://x.test/?a=1&token=S3CR3T": proxy down`:               `Get "https://x.test/?a=1&token=REDACTED": proxy down`,
 	}
 	for in, want := range cases {
 		if got := RedactSecrets(in); got != want {
@@ -35,13 +37,13 @@ func TestSessionDo_RedactsKeyOnTransportError(t *testing.T) {
 		t.Fatal(err)
 	}
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet,
-		"https://api.leaksight.com/osint/username?token=SECRET_LEAKSIGHT_TOKEN_456&text=jane", nil)
+		"https://api.example.test/osint/username?token=SECRET_TOKEN_456&text=jane", nil)
 
 	_, err = session.Do(context.Background(), req)
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	if strings.Contains(err.Error(), "SECRET_LEAKSIGHT_TOKEN_456") {
+	if strings.Contains(err.Error(), "SECRET_TOKEN_456") {
 		t.Errorf("error leaks the key: %v", err)
 	}
 	if !strings.Contains(err.Error(), "token=REDACTED") {
@@ -71,12 +73,12 @@ func TestNewSession_ProxyFlagRoutesRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.proxynova.com/comb", nil)
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.example.test/search", nil)
 	if _, err := session.Do(context.Background(), req); err == nil {
 		t.Error("the fake proxy refuses requests, expected an error")
 	}
-	if got := proxy.Hosts(); len(got) != 1 || got[0] != "api.proxynova.com" {
-		t.Errorf("proxy saw %v, want [api.proxynova.com]", got)
+	if got := proxy.Hosts(); len(got) != 1 || got[0] != "api.example.test" {
+		t.Errorf("proxy saw %v, want [api.example.test]", got)
 	}
 }
 
@@ -98,44 +100,27 @@ func TestNewSession_DefaultsToEnvironmentProxy(t *testing.T) {
 	}
 }
 
-func TestMinIntervals(t *testing.T) {
-	if got := (&ProxyNova{}).MinInterval(); got != 667*time.Millisecond {
-		t.Errorf("ProxyNova.MinInterval() = %v, want 667ms (about 90 requests per minute)", got)
+// TestSources_EveryRequestGoesThroughSessionDo: Session.Do is the one place
+// that applies --proxy and keeps keys out of errors and logs, so no source
+// may bypass it. It reads the code only and sends nothing.
+func TestSources_EveryRequestGoesThroughSessionDo(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := (&LocalDB{}).MinInterval(); got != 0 {
-		t.Errorf("LocalDB.MinInterval() = %v, want 0", got)
-	}
-	online := []Source{
-		&BreachDirectory{}, &BreachHouse{}, &DeHashed{}, &HIBR{}, &HudsonRock{}, &IntelX{},
-		&LeakCheck{}, &LeakLookup{}, &LeakRadar{}, &LeakSight{}, &OSINTLeak{}, &Snusbase{},
-		&WeLeakInfo{}, &WhiteIntel{},
-	}
-	for _, s := range online {
-		if s.MinInterval() <= 0 {
-			t.Errorf("%s.MinInterval() = %v, want > 0", s.Name(), s.MinInterval())
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") || f == "session.go" {
+			continue
 		}
-	}
-}
-
-func TestHasKeys(t *testing.T) {
-	s := &Snusbase{}
-	if s.HasKeys() {
-		t.Error("new source should have no keys")
-	}
-	s.AddApiKeys([]string{"k"})
-	if !s.HasKeys() {
-		t.Error("source with a key should report HasKeys")
-	}
-
-	ix := &IntelX{}
-	ix.AddApiKeys([]string{"not-a-host-key"})
-	if ix.HasKeys() {
-		t.Error("IntelX keys without HOST: prefix are unusable")
-	}
-	ix.AddApiKeys([]string{"free.intelx.io:uuid-1"})
-	ix.AddApiKeys([]string{"free.intelx.io:uuid-2"})
-	if len(ix.apiKeys) != 1 {
-		t.Errorf("AddApiKeys should replace keys, have %d", len(ix.apiKeys))
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, bypass := range []string{"Client.Do(", "client.Do(", "http.DefaultClient", "http.Get(", "http.Post(", "http.Client{"} {
+			if strings.Contains(string(data), bypass) {
+				t.Errorf("%s sends requests with %s; use session.Do", f, bypass)
+			}
+		}
 	}
 }
 

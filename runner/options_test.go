@@ -10,6 +10,10 @@ import (
 	"github.com/vflame6/leaker/logger"
 )
 
+// localSourceRow is the row of the local source in the source list: no key,
+// every type, no interval and no limits.
+var localSourceRow = regexp.MustCompile(`(?m)^local +- +email username domain keyword phone +- +- +-$`)
+
 func TestListSourcesQuietPrintsNamesOnly(t *testing.T) {
 	var stdout bytes.Buffer
 	var logs bytes.Buffer
@@ -33,8 +37,8 @@ func TestListSourcesQuietPrintsNamesOnly(t *testing.T) {
 	if strings.Contains(stdout.String(), "[INFO]") || strings.Contains(stdout.String(), "\x1b[") {
 		t.Fatalf("expected names-only output, got %q", stdout.String())
 	}
-	if !regexp.MustCompile(`(?m)^intelx +missing +email username domain keyword phone +1s`).MatchString(stdout.String()) {
-		t.Fatalf("expected an intelx row with its key state, types and interval, got %q", stdout.String())
+	if !localSourceRow.MatchString(stdout.String()) {
+		t.Fatalf("expected the local row with its key state, types and interval, got %q", stdout.String())
 	}
 }
 
@@ -61,7 +65,7 @@ func TestListSourcesNoColorDisablesAnsiInLogs(t *testing.T) {
 	if !strings.Contains(logs.String(), "[INFO] ") {
 		t.Fatalf("expected an info line in logs, got %q", logs.String())
 	}
-	if !strings.Contains(stdout.String(), "whiteintel") {
-		t.Fatalf("expected source names in output, got %q", stdout.String())
+	if !localSourceRow.MatchString(stdout.String()) {
+		t.Fatalf("expected source rows in output, got %q", stdout.String())
 	}
 }

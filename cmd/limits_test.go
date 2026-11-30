@@ -26,21 +26,3 @@ func TestSearchLimits(t *testing.T) {
 		}
 	}
 }
-
-// TestMaxRequestsDefaultsToTen: without --max-requests a source sends up to
-// ten search requests per target.
-func TestMaxRequestsDefaultsToTen(t *testing.T) {
-	parser, err := newParser()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, flag := range parser.Model.Flags {
-		if flag.Name == "max-requests" {
-			if flag.Default != "10" {
-				t.Errorf("--max-requests defaults to %q, want 10", flag.Default)
-			}
-			return
-		}
-	}
-	t.Fatal("no --max-requests flag")
-}

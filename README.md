@@ -146,6 +146,15 @@ Docker:
 docker run --rm -v leaker:/home/app ghcr.io/vflame6/leaker email jane@example.com
 ```
 
+Docker image built from source:
+
+```shell
+git clone https://github.com/vflame6/leaker.git
+cd leaker
+docker build -t leaker .
+docker run --rm -v leaker:/home/app leaker email jane@example.com
+```
+
 Linux packages from Releases:
 
 ```shell
@@ -159,6 +168,8 @@ Learn about more ways to install leaker here: https://github.com/vflame6/leaker/
 ### Configuration
 
 `leaker` can be used right after the installation, however many sources require API keys to work. Learn more here: https://github.com/vflame6/leaker/wiki/Configuration
+
+An example config with every source that takes a key is in [static/provider-config.yml](static/provider-config.yml).
 
 ### Running Leaker
 

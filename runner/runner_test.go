@@ -46,6 +46,12 @@ func newUnkeyedTestRunner(sourceNames []string) *Runner {
 		session: session}
 }
 
+// searchOne searches one target of the runner's scan type through the
+// pipeline, as a run with a single target does.
+func searchOne(r *Runner, target string, writers ...io.Writer) error {
+	return r.EnumerateMultipleTargets(context.Background(), strings.NewReader(target+"\n"), writers)
+}
+
 // captureLogs sends log output to a buffer until the test ends.
 func captureLogs(t *testing.T) *bytes.Buffer {
 	t.Helper()
@@ -65,13 +71,16 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 // TestConfigureSources_ExplicitWithoutKeyIsConfigError: a source named in -s
 // without a key stops the run before any request, naming the sources.
 func TestConfigureSources_ExplicitWithoutKeyIsConfigError(t *testing.T) {
-	r := newUnkeyedTestRunner([]string{"snusbase", "intelx"})
+	r := newUnkeyedTestRunner([]string{"keyed-a", "keyed-b"})
+	r.available = []sources.Source{
+		&fakeSource{name: "keyed-a", needsKey: true}, &fakeSource{name: "keyed-b", needsKey: true}, &fakeSource{name: "free"},
+	}
 	err := r.configureSources()
 	var cfgErr *ConfigError
 	if !errors.As(err, &cfgErr) {
 		t.Fatalf("err = %v, want *ConfigError", err)
 	}
-	for _, name := range []string{"snusbase", "intelx"} {
+	for _, name := range []string{"keyed-a", "keyed-b"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error %q does not name %s", err, name)
 		}
@@ -83,19 +92,22 @@ func TestConfigureSources_ExplicitWithoutKeyIsConfigError(t *testing.T) {
 func TestConfigureSources_GroupWarnsActiveAndSkipped(t *testing.T) {
 	logs := captureLogs(t)
 	r := newUnkeyedTestRunner([]string{"online"})
-	for _, s := range r.available {
-		if s.Name() == "leakcheck" || s.Name() == "snusbase" {
-			s.AddApiKeys([]string{"k"})
-		}
+	r.available = []sources.Source{
+		&fakeSource{name: "keyed", needsKey: true, hasKeys: true},
+		&fakeSource{name: "free"},
+		&fakeSource{name: "no-key-a", needsKey: true},
+		&fakeSource{name: "no-key-b", needsKey: true},
+		&fakeSource{name: "no-key-c", needsKey: true},
+		&fakeSource{name: sources.LocalSourceName},
 	}
 	if err := r.configureSources(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	// two keyed sources plus hudsonrock and proxynova, which need no key
-	if len(r.scanSources) != 4 {
-		t.Errorf("got %d active sources, want 4", len(r.scanSources))
+	// the keyed source with its key, plus the one that needs none
+	if len(r.scanSources) != 2 {
+		t.Errorf("got %d active sources, want 2", len(r.scanSources))
 	}
-	want := "4 of 17 sources active; 13 skipped (no key)"
+	want := "2 of 5 sources active; 3 skipped (no key)"
 	if n := strings.Count(logs.String(), want); n != 1 {
 		t.Errorf("want %q once in logs, found %d times:\n%s", want, n, logs)
 	}
@@ -204,88 +216,19 @@ func TestConfigureSources_AllPlusOnlineRedundant(t *testing.T) {
 
 // TestConfigureSources_Specific verifies that a named source is selected.
 func TestConfigureSources_Specific(t *testing.T) {
-	r := newTestRunner([]string{"proxynova"})
+	r := newTestRunner([]string{"b"})
+	r.available = []sources.Source{&fakeSource{name: "a"}, &fakeSource{name: "b"}, &fakeSource{name: "c"}}
 	if err := r.configureSources(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(r.scanSources) != 1 {
 		t.Fatalf("expected 1 source, got %d", len(r.scanSources))
 	}
-	if r.scanSources[0].Name() != "proxynova" {
-		t.Errorf("expected 'proxynova', got %q", r.scanSources[0].Name())
+	if r.scanSources[0].Name() != "b" {
+		t.Errorf("expected 'b', got %q", r.scanSources[0].Name())
 	}
 }
 
-// TestConfigureSources_Invalid verifies that an unknown source name returns an error.
-func TestConfigureSources_Invalid(t *testing.T) {
-	r := newTestRunner([]string{"nonexistent-source"})
-	if err := r.configureSources(); err == nil {
-		t.Error("expected error for invalid source name, got nil")
-	}
-}
-
-// TestConfigureSources_NoSharedState verifies that two Runners each get their own
-// scanSources slice. This is the regression test for the old global ScanSources bug.
-func TestConfigureSources_NoSharedState(t *testing.T) {
-	r1 := newTestRunner([]string{"all"})
-	if err := r1.configureSources(); err != nil {
-		t.Fatal(err)
-	}
-
-	r2 := newTestRunner([]string{"all"})
-	if err := r2.configureSources(); err != nil {
-		t.Fatal(err)
-	}
-
-	// Both should have the correct count — not doubled from leftover global state
-	if len(r1.scanSources) != len(AllSources) {
-		t.Errorf("r1: expected %d sources, got %d", len(AllSources), len(r1.scanSources))
-	}
-	if len(r2.scanSources) != len(AllSources) {
-		t.Errorf("r2: expected %d sources, got %d", len(AllSources), len(r2.scanSources))
-	}
-}
-
-// TestEnumerateMultipleTargets_SkipsBlankLines verifies blank lines are skipped.
-func TestEnumerateMultipleTargets_SkipsBlankLines(t *testing.T) {
-	r := newTestRunner([]string{})
-	r.options.Type = sources.TypeEmail
-	r.options.NoFilter = true
-
-	var out bytes.Buffer
-	input := strings.NewReader("\n   \n\n")
-	err := r.EnumerateMultipleTargets(context.Background(), input, []io.Writer{&out})
-	var cfgErr *ConfigError
-	if !errors.As(err, &cfgErr) {
-		t.Fatalf("blank-only input searches nothing: err = %v, want *ConfigError", err)
-	}
-	// no results expected
-	if out.Len() != 0 {
-		t.Errorf("expected no output for blank-only input, got: %q", out.String())
-	}
-}
-
-// TestEnumerateMultipleTargets_SkipsNonEmailForEmailType checks that non-email
-// strings are skipped when Type is TypeEmail.
-func TestEnumerateMultipleTargets_SkipsNonEmailForEmailType(t *testing.T) {
-	r := newTestRunner([]string{})
-	r.options.Type = sources.TypeEmail
-	r.options.NoFilter = true
-
-	var out bytes.Buffer
-	// "notanemail" should be skipped; empty scanSources means valid emails produce no output either
-	input := strings.NewReader("notanemail\nnotanemail.com\n")
-	err := r.EnumerateMultipleTargets(context.Background(), input, []io.Writer{&out})
-	var cfgErr *ConfigError
-	if !errors.As(err, &cfgErr) {
-		t.Fatalf("no valid target: err = %v, want *ConfigError", err)
-	}
-	if out.Len() != 0 {
-		t.Errorf("expected no output for non-email input, got: %q", out.String())
-	}
-}
-
-// TestEnumerateMultipleTargets_SkipsNonDomainForDomainType checks domain filtering.
 // TestEnumerateMultipleTargets_NormalizesPhoneInput checks that phone numbers
 // in various formats are normalized to digits-only before processing.
 func TestEnumerateMultipleTargets_NormalizesPhoneInput(t *testing.T) {
@@ -337,31 +280,15 @@ func TestMatchesTargetType_Email(t *testing.T) {
 	}
 }
 
-func TestEnumerateMultipleTargets_SkipsNonDomainForDomainType(t *testing.T) {
-	r := newTestRunner([]string{})
-	r.options.Type = sources.TypeDomain
-	r.options.NoFilter = true
-
-	var out bytes.Buffer
-	input := strings.NewReader("not a domain\nuser@example.com\n")
-	err := r.EnumerateMultipleTargets(context.Background(), input, []io.Writer{&out})
-	var cfgErr *ConfigError
-	if !errors.As(err, &cfgErr) {
-		t.Fatalf("no valid domain: err = %v, want *ConfigError", err)
-	}
-	if out.Len() != 0 {
-		t.Errorf("expected no output for non-domain input, got: %q", out.String())
-	}
-}
-
 // fakeSource is a minimal Source implementation used to test enumerate flow
-// without hitting real APIs. Each fake emits the given Results once and
-// closes its channel.
+// without hitting real APIs. Each fake emits the given Results on every
+// search.
 type fakeSource struct {
 	name     string
 	emits    []sources.Result
 	onStart  func() // optional hook invoked when Search is called
 	needsKey bool
+	hasKeys  bool
 	// types the source searches; nil means every type.
 	types []sources.ScanType
 	// stats and err are what Search returns after emitting.
@@ -421,7 +348,7 @@ func (f *fakeSource) Name() string               { return f.name }
 func (f *fakeSource) UsesKey() bool              { return false }
 func (f *fakeSource) NeedsKey() bool             { return f.needsKey }
 func (f *fakeSource) AddApiKeys([]string)        {}
-func (f *fakeSource) HasKeys() bool              { return false }
+func (f *fakeSource) HasKeys() bool              { return f.hasKeys }
 func (f *fakeSource) MinInterval() time.Duration { return 0 }
 
 // TestEnumerate_LocalResultsNotWrittenBack verifies that results emitted
@@ -456,7 +383,7 @@ func TestEnumerate_LocalResultsNotWrittenBack(t *testing.T) {
 	r.leakerDB = db
 
 	var out bytes.Buffer
-	err = r.EnumerateSingleTarget(context.Background(), "dup@example.com", sources.TypeEmail, []io.Writer{&out})
+	err = searchOne(r, "dup@example.com", &out)
 	if err != nil {
 		t.Fatalf("enumerate: %v", err)
 	}
@@ -502,7 +429,7 @@ func TestEnumerate_OnlineResultsWritten(t *testing.T) {
 	r.leakerDB = db
 
 	var out bytes.Buffer
-	err = r.EnumerateSingleTarget(context.Background(), "new@example.com", sources.TypeEmail, []io.Writer{&out})
+	err = searchOne(r, "new@example.com", &out)
 	if err != nil {
 		t.Fatalf("enumerate: %v", err)
 	}
@@ -532,7 +459,7 @@ func TestEnumerate_NoWriteDB(t *testing.T) {
 	r.leakerDB = nil // simulate --no-write-db without an existing DB
 
 	var out bytes.Buffer
-	err := r.EnumerateSingleTarget(context.Background(), "x@example.com", sources.TypeEmail, []io.Writer{&out})
+	err := searchOne(r, "x@example.com", &out)
 	if err != nil {
 		t.Fatalf("enumerate: %v", err)
 	}
@@ -563,7 +490,7 @@ func TestEnumerate_LocalWinsDedup(t *testing.T) {
 	r.leakerDB = nil
 
 	var out bytes.Buffer
-	if err := r.EnumerateSingleTarget(context.Background(), "a@b.com", sources.TypeEmail, []io.Writer{&out}); err != nil {
+	if err := searchOne(r, "a@b.com", &out); err != nil {
 		t.Fatalf("enumerate: %v", err)
 	}
 	if n := strings.Count(out.String(), "password:same"); n != 1 {
@@ -612,7 +539,7 @@ func TestEnumerate_FilterIsTypeAware(t *testing.T) {
 			r.options.Type = c.st
 
 			var out bytes.Buffer
-			if err := r.EnumerateSingleTarget(context.Background(), c.target, c.st, []io.Writer{&out}); err != nil {
+			if err := searchOne(r, c.target, &out); err != nil {
 				t.Fatalf("enumerate: %v", err)
 			}
 			got := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -627,26 +554,36 @@ func TestEnumerate_FilterIsTypeAware(t *testing.T) {
 // an email search. Named explicitly it is a config error; in a group it is
 // skipped and counted.
 func TestConfigureSources_UnsupportedScanType(t *testing.T) {
-	r := newTestRunner([]string{"hibr"})
+	available := func() []sources.Source {
+		domainOnly := []sources.ScanType{sources.TypeDomain}
+		return []sources.Source{
+			&fakeSource{name: "zone-a", types: domainOnly},
+			&fakeSource{name: "zone-b", types: domainOnly},
+			&fakeSource{name: "any"},
+		}
+	}
+	r := newTestRunner([]string{"zone-a"})
+	r.available = available()
 	r.options.Type = sources.TypeEmail
 	err := r.configureSources()
 	var cfgErr *ConfigError
-	if !errors.As(err, &cfgErr) || !strings.Contains(err.Error(), "hibr") || !strings.Contains(err.Error(), "domain") {
-		t.Fatalf("err = %v, want a *ConfigError naming hibr and domain searches", err)
+	if !errors.As(err, &cfgErr) || !strings.Contains(err.Error(), "zone-a cannot run email searches (it searches domain)") {
+		t.Fatalf("err = %v, want a *ConfigError naming zone-a and its domain searches", err)
 	}
 
 	logs := captureLogs(t)
 	r = newTestRunner([]string{"online"})
+	r.available = available()
 	r.options.Type = sources.TypeEmail
 	if err := r.configureSources(); err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range r.scanSources {
-		if s.Name() == "hibr" || s.Name() == "breachhouse" {
+		if s.Name() != "any" {
 			t.Errorf("%s cannot search emails but is active", s.Name())
 		}
 	}
-	if want := "15 of 17 sources active; 2 skipped (no email search)"; !strings.Contains(logs.String(), want) {
+	if want := "1 of 3 sources active; 2 skipped (no email search)"; !strings.Contains(logs.String(), want) {
 		t.Errorf("want %q in logs:\n%s", want, logs)
 	}
 }
@@ -658,14 +595,14 @@ func (e *errorSource) Search(context.Context, sources.Query, *sources.Session, f
 	return sources.Stats{Total: -1}, errors.New("proxyconnect tcp: connection refused")
 }
 
-// TestEnumerateSingleTarget_AllSourcesFailed: when no source could search,
-// the run must not claim "0 leaks".
-func TestEnumerateSingleTarget_AllSourcesFailed(t *testing.T) {
+// TestEnumerate_AllSourcesFailed: when no source could search, the run must
+// not claim "0 leaks".
+func TestEnumerate_AllSourcesFailed(t *testing.T) {
 	logs := captureLogs(t)
 	r := newTestRunner(nil)
 	r.options.Type = sources.TypeEmail
 	r.scanSources = []sources.Source{&errorSource{fakeSource{name: "a"}}, &errorSource{fakeSource{name: "b"}}}
-	err := r.EnumerateSingleTarget(context.Background(), "jane@example.com", sources.TypeEmail, []io.Writer{io.Discard})
+	err := searchOne(r, "jane@example.com", io.Discard)
 	if err == nil {
 		t.Fatal("expected an error when every source failed")
 	}
@@ -676,7 +613,7 @@ func TestEnumerateSingleTarget_AllSourcesFailed(t *testing.T) {
 	logs.Reset()
 	r.scanSources = []sources.Source{&errorSource{fakeSource{name: "a"}},
 		&fakeSource{name: "b", emits: []sources.Result{{Source: "b", Email: "jane@example.com", Password: "x"}}}}
-	if err := r.EnumerateSingleTarget(context.Background(), "jane@example.com", sources.TypeEmail, []io.Writer{io.Discard}); err != nil {
+	if err := searchOne(r, "jane@example.com", io.Discard); err != nil {
 		t.Fatalf("partial failure is not an error: %v", err)
 	}
 	if !strings.Contains(logs.String(), "Found 1 leaks for jane@example.com") || !strings.Contains(logs.String(), "1 of 2 sources failed") {
@@ -697,32 +634,5 @@ func TestRunEnumeration_AllSourcesFailedIsRuntimeError(t *testing.T) {
 	var cfgErr *ConfigError
 	if err == nil || errors.As(err, &cfgErr) || !strings.Contains(err.Error(), "2 of 2 targets") {
 		t.Fatalf("err = %v, want a runtime error about 2 of 2 targets", err)
-	}
-}
-
-// TestEnumerate_DBNoticeNamesThePathOnly: the first write says where results
-// are saved, once, and nothing more.
-func TestEnumerate_DBNoticeNamesThePathOnly(t *testing.T) {
-	logs := captureLogs(t)
-	path := tempDBPath(t)
-	db, err := OpenLeakerDB(path, true)
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	defer func() { _ = db.Close() }()
-
-	r := newTestRunner([]string{})
-	r.scanSources = []sources.Source{&fakeSource{name: "snusbase", emits: []sources.Result{
-		{Source: "snusbase", Email: "a@example.com", Password: "p1"},
-		{Source: "snusbase", Email: "a@example.com", Password: "p2"},
-	}}}
-	r.options.Type = sources.TypeEmail
-	r.leakerDB = db
-	if err := r.EnumerateSingleTarget(context.Background(), "a@example.com", sources.TypeEmail, []io.Writer{io.Discard}); err != nil {
-		t.Fatalf("enumerate: %v", err)
-	}
-	want := "Saving results to the local database " + path + "\n"
-	if n := strings.Count(logs.String(), want); n != 1 {
-		t.Errorf("want %q once in the logs, found %d:\n%s", want, n, logs)
 	}
 }

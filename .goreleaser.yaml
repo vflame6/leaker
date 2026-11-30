@@ -108,7 +108,11 @@ dockers_v2:
     tags:
       - "{{ .Tag }}"
       - '{{ if not .Prerelease }}latest{{ end }}'
-    dockerfile: Dockerfile.goreleaser
+    # The release target of the Dockerfile copies these binaries; its default
+    # target builds from source instead.
+    dockerfile: Dockerfile
+    flags:
+      - --target=release
     platforms:
       - linux/amd64
       - linux/arm64

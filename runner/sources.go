@@ -28,6 +28,6 @@ func NewSources() []sources.Source {
 	}
 }
 
-// AllSources lists every source for --list-sources and the provider config
-// template. It never holds keys; runs use NewSources.
+// AllSources lists every source, for the names shell completion offers and
+// the provider config template. It never holds keys; runs use NewSources.
 var AllSources = NewSources()

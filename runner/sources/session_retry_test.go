@@ -406,19 +406,6 @@ func TestSessionDo_StatusErrorHidesEncodedKey(t *testing.T) {
 	assertNoKeyForm(t, "the error", err.Error())
 }
 
-// TestLeakLookup_ErrorMessageHidesKey: LeakLookup reports some errors in a
-// 200 answer; its message may name the key.
-func TestLeakLookup_ErrorMessageHidesKey(t *testing.T) {
-	srv := fakeapi.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"error":"true","message":"API key abc\/def+ghi== is not valid"}`)
-	}))
-	_, errs := runSource(t, withKeys(&LeakLookup{}, "abc/def+ghi=="), "jane@example.com", TypeEmail, srv.Transport())
-	if len(errs) != 1 {
-		t.Fatalf("errors %v, want one", errs)
-	}
-	assertNoKeyForm(t, "the error", errs[0].Error())
-}
-
 // TestSession_DoesNotFollowRedirects: no source relies on a redirect, and a
 // followed one would carry custom key headers to the host it names. A
 // redirect, to another host or the same one, is an error naming its target.

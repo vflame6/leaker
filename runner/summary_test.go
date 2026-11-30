@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,7 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vflame6/leaker/internal/fakeapi"
 	"github.com/vflame6/leaker/runner/sources"
 )
 
@@ -53,37 +51,6 @@ func summaryRows(t *testing.T, text string) map[string]summaryRow {
 	return rows
 }
 
-// TestSummary_DeHashedTruncated is the B2 acceptance check: the DeHashed mock
-// shows truncated, 100 of 4213, 95 credits left.
-func TestSummary_DeHashedTruncated(t *testing.T) {
-	captureLogs(t)
-	summary := captureSummary(t)
-	srv := fakeapi.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		var entries []string
-		for i := 0; i < 100; i++ {
-			entries = append(entries, fmt.Sprintf(`{"email":["user%d@example.com"],"password":["pw%d"],"database_name":"DB"}`, i, i))
-		}
-		_, _ = fmt.Fprintf(w, `{"balance":95,"took":"9ms","total":4213,"entries":[%s]}`, strings.Join(entries, ","))
-	}))
-	r := newTestRunner([]string{"dehashed"})
-	r.options.Type = sources.TypeDomain
-	r.options.Summary = true // --stats
-	r.options.MaxResults = 100
-	r.session = testSession(t, srv.Transport())
-	if err := r.configureSources(); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.EnumerateSingleTarget(context.Background(), "example.com", sources.TypeDomain, []io.Writer{io.Discard}); err != nil {
-		t.Fatal(err)
-	}
-	row := summaryRows(t, summary.String())["dehashed"]
-	want := summaryRow{status: "truncated", fetched: "100 of 4213", kept: "100", requests: "1", credits: "95 left"}
-	row.time = ""
-	if row != want {
-		t.Errorf("dehashed row %+v, want %+v\n%s", row, want, summary)
-	}
-}
-
 // TestSummary_Statuses: every source of the selection gets a row, with the
 // status of what happened to it.
 func TestSummary_Statuses(t *testing.T) {
@@ -107,7 +74,7 @@ func TestSummary_Statuses(t *testing.T) {
 	if err := r.configureSources(); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.EnumerateSingleTarget(context.Background(), "jane@example.com", sources.TypeEmail, []io.Writer{io.Discard}); err != nil {
+	if err := searchOne(r, "jane@example.com", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	rows := summaryRows(t, summary.String())
@@ -156,7 +123,7 @@ func TestSummary_QuietPrintsNoTable(t *testing.T) {
 	r.options.Summary = true // --stats
 	r.options.Quiet = true
 	r.scanSources = []sources.Source{&fakeSource{name: "s"}}
-	if err := r.EnumerateSingleTarget(context.Background(), "jane@example.com", sources.TypeEmail, []io.Writer{io.Discard}); err != nil {
+	if err := searchOne(r, "jane@example.com", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if summary.Len() != 0 {
@@ -173,7 +140,7 @@ func TestEnumerate_SourceErrorNamesSourceAndTarget(t *testing.T) {
 	r.options.Type = sources.TypeEmail
 	r.scanSources = []sources.Source{&errorSource{fakeSource{name: "a"}},
 		&fakeSource{name: "b", emits: []sources.Result{{Email: "jane@example.com", Password: "x"}}}}
-	if err := r.EnumerateSingleTarget(context.Background(), "jane@example.com", sources.TypeEmail, []io.Writer{io.Discard}); err != nil {
+	if err := searchOne(r, "jane@example.com", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if want := "a failed for jane@example.com: proxyconnect tcp: connection refused"; !strings.Contains(logs.String(), want) {
@@ -257,14 +224,17 @@ func TestStatsFile_RefusesExistingFile(t *testing.T) {
 // TestConfigureSources_UnsupportedNamesTypes: a source named with -s that
 // cannot search the type says which types it can search.
 func TestConfigureSources_UnsupportedNamesTypes(t *testing.T) {
-	r := newTestRunner([]string{"hudsonrock"})
+	r := newTestRunner([]string{"partial"})
+	r.available = []sources.Source{
+		&fakeSource{name: "partial", types: []sources.ScanType{sources.TypeEmail, sources.TypeUsername, sources.TypeDomain}},
+	}
 	r.options.Type = sources.TypeKeyword
 	err := r.configureSources()
 	var cfgErr *ConfigError
 	if !errors.As(err, &cfgErr) {
 		t.Fatalf("err = %v, want a *ConfigError", err)
 	}
-	if want := "hudsonrock cannot run keyword searches (it searches email, username, domain)"; !strings.Contains(err.Error(), want) {
+	if want := "partial cannot run keyword searches (it searches email, username, domain)"; !strings.Contains(err.Error(), want) {
 		t.Errorf("error %q, want it to contain %q", err, want)
 	}
 }

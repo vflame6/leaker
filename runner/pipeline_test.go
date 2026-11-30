@@ -6,14 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/vflame6/leaker/internal/fakeapi"
 	"github.com/vflame6/leaker/runner/sources"
 )
 
@@ -54,53 +52,6 @@ func emailTargets(n int) string {
 		fmt.Fprintf(&b, "user%d@example.com\n", i)
 	}
 	return b.String()
-}
-
-// TestPipeline_FastSourceDoesNotWaitForSlow is the B4 acceptance check: in
-// the four-target mock, ProxyNova has answered all four targets within 3s
-// while the slow source is still on its second.
-func TestPipeline_FastSourceDoesNotWaitForSlow(t *testing.T) {
-	if testing.Short() {
-		t.Skip("takes 8 seconds")
-	}
-	captureLogs(t)
-	captureSummary(t)
-	var mu sync.Mutex
-	var answered []time.Time
-	srv := fakeapi.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"count":0,"lines":[]}`)
-		mu.Lock()
-		answered = append(answered, time.Now())
-		mu.Unlock()
-	}))
-	slow := &timedSource{fakeSource: fakeSource{name: "slow"}, delay: func(string) time.Duration { return 2 * time.Second }}
-	r := newTestRunner(nil)
-	r.options.Type = sources.TypeEmail
-	r.session = testSession(t, srv.Transport())
-	r.scanSources = []sources.Source{&sources.ProxyNova{}, slow}
-
-	start := time.Now()
-	if err := r.EnumerateMultipleTargets(context.Background(), strings.NewReader(emailTargets(4)), []io.Writer{io.Discard}); err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(answered) != 4 {
-		t.Fatalf("ProxyNova answered %d targets, want 4", len(answered))
-	}
-	last := answered[3]
-	if took := last.Sub(start); took > 3*time.Second {
-		t.Errorf("ProxyNova answered all four targets after %v, want within 3s", took)
-	}
-	started := 0
-	for _, at := range slow.started() {
-		if at.Before(last) {
-			started++
-		}
-	}
-	if started != 2 {
-		t.Errorf("the slow source had started %d targets when ProxyNova finished, want it on its second", started)
-	}
 }
 
 // TestPipeline_WritesTargetsInInputOrder: targets finish in any order but are

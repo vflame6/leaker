@@ -18,35 +18,6 @@ import (
 // is on a full or broken disk.
 const maxDBWriteErrors = 5
 
-// EnumerateSingleTarget searches one target with every selected source at
-// once, then writes what they found and the target's table. It returns the
-// context's error when the run is interrupted; results found before the
-// interrupt are still written.
-func (r *Runner) EnumerateSingleTarget(ctx context.Context, target string, scanType sources.ScanType, writers []io.Writer) error {
-	if r.session == nil {
-		return fmt.Errorf("runner has no HTTP session")
-	}
-	logger.Infof("Enumerating leaks for %s", target)
-	start := time.Now()
-
-	runs := make([]sourceRun, len(r.scanSources))
-	var wg sync.WaitGroup
-	for i, s := range r.scanSources {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			runs[i] = r.searchSource(ctx, s, r.query(s, target, scanType))
-		}()
-	}
-	wg.Wait()
-
-	if err := ctx.Err(); err != nil {
-		r.writeResults(ctx, target, scanType, runs, writers)
-		return err
-	}
-	return r.finishTarget(ctx, target, scanType, runs, writers, time.Since(start))
-}
-
 // query is the search of one target by source s, with the run's limits. A
 // source's own default request budget (IntelX's file reads) replaces the
 // run's default when --max-requests was not given; --all (0) stays.

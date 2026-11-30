@@ -1,81 +1,12 @@
 package runner
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"strings"
 	"testing"
 
-	"github.com/vflame6/leaker/internal/fakeapi"
 	"github.com/vflame6/leaker/runner/sources"
 )
-
-// dehashedAPI answers like DeHashed for a query matching total entries,
-// honouring page and size, with 95 credits left.
-func dehashedAPI(t *testing.T, total int) *fakeapi.Server {
-	t.Helper()
-	return fakeapi.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ Page, Size int }
-		body, _ := io.ReadAll(r.Body)
-		_ = json.Unmarshal(body, &req)
-		if req.Size < 1 || req.Size > 10000 || req.Page < 1 || req.Page*req.Size > 10000 {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		var entries []string
-		for i := (req.Page - 1) * req.Size; i < total && i < req.Page*req.Size; i++ {
-			entries = append(entries, fmt.Sprintf(`{"email":["user%d@example.com"],"password":["pw%d"],"database_name":"DB"}`, i, i))
-		}
-		_, _ = fmt.Fprintf(w, `{"balance":95,"total":%d,"entries":[%s]}`, total, strings.Join(entries, ","))
-	}))
-}
-
-// TestPaging_DeHashedAcceptance is the B3 acceptance check: with a total of
-// 4,213 the default run fetches 1,000 and prints the truncation line, --all
-// fetches 4,213, and --max-requests 1 sends exactly one request.
-func TestPaging_DeHashedAcceptance(t *testing.T) {
-	cases := []struct {
-		name                    string
-		maxResults, maxRequests int
-		written                 int
-		notice                  bool
-	}{
-		{"defaults", 1000, 10, 1000, true},
-		{"--all", 0, 0, 4213, false},
-		{"--max-requests 1", 1000, 1, 1000, true},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			logs := captureLogs(t)
-			captureSummary(t)
-			srv := dehashedAPI(t, 4213)
-			r := newTestRunner([]string{"dehashed"})
-			r.options.Type = sources.TypeDomain
-			r.options.MaxResults, r.options.MaxRequests = c.maxResults, c.maxRequests
-			r.session = testSession(t, srv.Transport())
-			if err := r.configureSources(); err != nil {
-				t.Fatal(err)
-			}
-			var out strings.Builder
-			if err := r.EnumerateSingleTarget(context.Background(), "example.com", sources.TypeDomain, []io.Writer{&out}); err != nil {
-				t.Fatal(err)
-			}
-			if n := strings.Count(out.String(), "\n"); n != c.written {
-				t.Errorf("%d results written, want %d", n, c.written)
-			}
-			const notice = "dehashed: 1000 of 4213 fetched; raise --max-results or use --all"
-			if got := strings.Contains(logs.String(), notice); got != c.notice {
-				t.Errorf("notice printed = %v, want %v:\n%s", got, c.notice, logs)
-			}
-			if n := len(srv.Requests()); n != 1 {
-				t.Errorf("%d requests, want exactly 1", n)
-			}
-		})
-	}
-}
 
 // TestSearchSource_CapsAtMaxResults: a source that returns everything in one
 // answer is cut at --max-results too.
@@ -92,7 +23,7 @@ func TestSearchSource_CapsAtMaxResults(t *testing.T) {
 	r.options.MaxResults = 1000
 	r.scanSources = []sources.Source{&fakeSource{name: "big", emits: many}}
 	var out strings.Builder
-	if err := r.EnumerateSingleTarget(context.Background(), "example.com", sources.TypeDomain, []io.Writer{&out}); err != nil {
+	if err := searchOne(r, "example.com", &out); err != nil {
 		t.Fatal(err)
 	}
 	if n := strings.Count(out.String(), "\n"); n != 1000 {

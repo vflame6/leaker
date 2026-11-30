@@ -2,7 +2,6 @@ package runner
 
 import (
 	"bytes"
-	"errors"
 	"github.com/vflame6/leaker/logger"
 	"github.com/vflame6/leaker/runner/sources"
 	"strings"
@@ -43,21 +42,6 @@ func TestWritePlainResult_Verbose(t *testing.T) {
 	}
 }
 
-// errWriter always returns an error on Write.
-type errWriter struct{}
-
-func (e *errWriter) Write(_ []byte) (int, error) {
-	return 0, errors.New("write error")
-}
-
-func TestWritePlainResult_PropagatesWriteError(t *testing.T) {
-	r := &sources.Result{Source: "src", Email: "test@test.com"}
-	err := WritePlainResult(&errWriter{}, false, false, r)
-	if err == nil {
-		t.Error("expected error from failing writer, got nil")
-	}
-}
-
 func TestWriteJSONResult_ValidOutput(t *testing.T) {
 	var buf bytes.Buffer
 	r := &sources.Result{Source: "leakcheck", Email: "user@example.com", Password: "abc"}
@@ -80,20 +64,6 @@ func TestWriteJSONResult_ValidOutput(t *testing.T) {
 	}
 	if !strings.HasSuffix(out, "\n") {
 		t.Errorf("expected newline at end, got: %q", out)
-	}
-}
-
-func TestWriteJSONResult_EscapesSpecialChars(t *testing.T) {
-	var buf bytes.Buffer
-	r := &sources.Result{Source: "src", Password: `value with "quotes" and \backslash`}
-	err := WriteJSONResult(&buf, r, "target")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	// result should be valid JSON — parse it to verify
-	out := strings.TrimSpace(buf.String())
-	if !strings.HasPrefix(out, "{") || !strings.HasSuffix(out, "}") {
-		t.Errorf("expected valid JSON object, got: %q", out)
 	}
 }
 

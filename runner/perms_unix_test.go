@@ -4,8 +4,6 @@ package runner
 
 import (
 	"bytes"
-	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,7 +87,7 @@ func TestNewRunner_RestrictsReadableConfigAndDB(t *testing.T) {
 		}
 	}
 
-	r, err := NewRunner(&Options{ProviderConfig: config, DBPath: dbPath, Sources: []string{"proxynova"}})
+	r, err := NewRunner(&Options{ProviderConfig: config, DBPath: dbPath, Sources: []string{"local"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +108,7 @@ func TestNewRunner_RestrictsReadableConfigAndDB(t *testing.T) {
 }
 
 // TestEnumerate_FirstDBWriteNotice: the first stored result tells the user
-// where results go and how to turn that off, once per run.
+// where results go, once per run.
 func TestEnumerate_FirstDBWriteNotice(t *testing.T) {
 	logs := captureLogs(t)
 	dbPath := filepath.Join(t.TempDir(), "leaker.db")
@@ -128,7 +126,7 @@ func TestEnumerate_FirstDBWriteNotice(t *testing.T) {
 		{Source: "s", Email: "a@example.com", Password: "1"}, {Source: "s", Email: "a@example.com", Password: "2"},
 	}}}
 	for _, target := range []string{"a@example.com", "a@example.com"} {
-		if err := r.EnumerateSingleTarget(context.Background(), target, sources.TypeEmail, []io.Writer{&bytes.Buffer{}}); err != nil {
+		if err := searchOne(r, target, &bytes.Buffer{}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -4,9 +4,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/vflame6/leaker/runner/sources"
 	"gopkg.in/yaml.v3"
 )
 
@@ -50,8 +52,7 @@ func TestCreateProviderConfigYAML_ContainsSourcesNeedingKeys(t *testing.T) {
 	data, _ := os.ReadFile(path)
 	content := string(data)
 
-	// At least one source in AllSources requires a key (LeakCheck does).
-	// The YAML should contain that source name.
+	// The YAML should name at least one of the sources that take a key.
 	foundAny := false
 	for _, source := range AllSources {
 		if source.UsesKey() {
@@ -75,18 +76,42 @@ func writeProviderConfig(t *testing.T, content string) string {
 	return path
 }
 
+// keyedSource is a fake source that keeps the keys it is given.
+type keyedSource struct {
+	fakeSource
+	keys []string
+}
+
+func (k *keyedSource) UsesKey() bool            { return true }
+func (k *keyedSource) AddApiKeys(keys []string) { k.keys = keys }
+func (k *keyedSource) HasKeys() bool            { return len(k.keys) > 0 }
+
 func TestLoadProviderKeys_GivesKeysToTheRunnersSources(t *testing.T) {
-	data, _ := yaml.Marshal(map[string][]string{"leakcheck": {"fakekey123"}})
+	data, _ := yaml.Marshal(map[string][]string{"keyed": {" fakekey123 ", "", "  "}})
 	path := writeProviderConfig(t, string(data))
 
-	srcs := NewSources()
-	if err := loadProviderKeys(path, srcs); err != nil {
+	keyed, other := &keyedSource{fakeSource: fakeSource{name: "Keyed"}}, &keyedSource{fakeSource: fakeSource{name: "other"}}
+	if err := loadProviderKeys(path, []sources.Source{keyed, other}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	for _, s := range srcs {
-		if got, want := s.HasKeys(), s.Name() == "leakcheck"; got != want {
-			t.Errorf("%s.HasKeys() = %v, want %v", s.Name(), got, want)
-		}
+	if !reflect.DeepEqual(keyed.keys, []string{"fakekey123"}) {
+		t.Errorf("keyed got keys %q, want [fakekey123]: trimmed, without the blank placeholders", keyed.keys)
+	}
+	if other.HasKeys() {
+		t.Errorf("other got keys %q, want none", other.keys)
+	}
+}
+
+// TestLoadProviderKeys_LeavesAllSourcesKeyFree: keys go to the runner's own
+// sources, never to the global list used for listing and the config template.
+func TestLoadProviderKeys_LeavesAllSourcesKeyFree(t *testing.T) {
+	keys := map[string][]string{}
+	for _, s := range AllSources {
+		keys[strings.ToLower(s.Name())] = []string{"fakekey123"}
+	}
+	data, _ := yaml.Marshal(keys)
+	if err := loadProviderKeys(writeProviderConfig(t, string(data)), NewSources()); err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
 	for _, s := range AllSources {
 		if s.HasKeys() {
@@ -121,7 +146,7 @@ func TestNewRunner_ProviderConfigProblemsAreConfigErrors(t *testing.T) {
 		"missing":   filepath.Join(t.TempDir(), "nope.yaml"),
 		"malformed": writeProviderConfig(t, "not: valid: yaml: [unclosed"),
 	} {
-		_, err := NewRunner(&Options{ProviderConfig: path, Sources: []string{"proxynova"}, NoWriteDB: true, DBPath: filepath.Join(t.TempDir(), "x.db")})
+		_, err := NewRunner(&Options{ProviderConfig: path, Sources: []string{"local"}, NoWriteDB: true, DBPath: filepath.Join(t.TempDir(), "x.db")})
 		var cfgErr *ConfigError
 		if !errors.As(err, &cfgErr) {
 			t.Errorf("%s config: err = %v, want *ConfigError", name, err)
@@ -133,11 +158,25 @@ func TestNewRunner_ProviderConfigProblemsAreConfigErrors(t *testing.T) {
 // source runnable.
 func TestNewRunner_BlankKeyIsNoKey(t *testing.T) {
 	captureLogs(t)
-	config := writeProviderConfig(t, "snusbase: ['', '   ']\n")
-	_, err := NewRunner(&Options{ProviderConfig: config, Sources: []string{"snusbase"}, NoWriteDB: true,
+	name := sourceNeedingKey(t)
+	config := writeProviderConfig(t, name+": ['', '   ']\n")
+	_, err := NewRunner(&Options{ProviderConfig: config, Sources: []string{name}, NoWriteDB: true,
 		DBPath: filepath.Join(t.TempDir(), "x.db")})
 	var cfgErr *ConfigError
-	if !errors.As(err, &cfgErr) || !strings.Contains(err.Error(), "snusbase") {
-		t.Fatalf("err = %v, want a *ConfigError naming snusbase", err)
+	if !errors.As(err, &cfgErr) || !strings.Contains(err.Error(), name) {
+		t.Fatalf("err = %v, want a *ConfigError naming %s", err, name)
 	}
+}
+
+// sourceNeedingKey names a source that cannot run without an API key. Tests
+// pick it by what it needs, never by name, and run no search with it.
+func sourceNeedingKey(t *testing.T) string {
+	t.Helper()
+	for _, s := range NewSources() {
+		if s.NeedsKey() {
+			return s.Name()
+		}
+	}
+	t.Skip("no source needs an API key")
+	return ""
 }

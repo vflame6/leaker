@@ -287,19 +287,89 @@ func TestZshCompletion_Syntax(t *testing.T) {
 	}
 }
 
+// zshCapture is the script TestZshCompletion runs for each command line. It
+// drives an interactive zsh in a pseudo-terminal, so the test sees what Tab
+// offers.
+const zshCapture = `# zsh -f capture.zsh INIT LINE prints the completions zsh offers for LINE,
+# one per line. INIT is init.zsh; the completion under test is read from
+# $LEAKER_ZSH_FPATH.
+zmodload zsh/zpty || exit 2
+zpty z zsh -f -i
+zpty -w z "source ${(q)1}"
+local line ready=0
+repeat 20; do
+  zpty -r z line || break
+  if [[ $line == ok* ]]; then
+    ready=1
+    break
+  fi
+done
+(( ready )) || { echo "zsh did not load $1" >&2; exit 2 }
+zpty -w z "$2"$'\t'
+integer seen=0
+while zpty -r z; do :; done | while IFS= read -r line; do
+  # The candidates are printed between two lines ending in a NUL.
+  if [[ $line == *$'\0\r' ]]; then
+    (( seen++ )) && exit 0 || continue
+  fi
+  (( seen )) && echo -E - ${line%$'\r'}
+done
+`
+
+// zshInit is the setup zshCapture sources in that interactive zsh.
+const zshInit = `# Sourced by capture.zsh in an interactive zsh: loads the completion under
+# test from $LEAKER_ZSH_FPATH and replaces compadd with a function that prints
+# every candidate instead of showing it. Based on Valodim/zsh-capture-completion.
+PROMPT=
+fpath=("$LEAKER_ZSH_FPATH" $fpath)
+autoload -Uz compinit
+compinit -u -D
+bindkey '^I' complete-word
+null-line() { echo -E - $'\0' }
+compprefuncs=(null-line)
+comppostfuncs=(null-line exit)
+zstyle ':completion:*' list-grouped false
+zstyle ':completion:*' insert-tab false
+zstyle ':completion:*' list-separator ''
+zmodload zsh/zutil
+compadd() {
+  # Calls that only collect matches (-O, -A, -D) show nothing.
+  if [[ ${@[1,(i)(-|--)]} == *-(O|A|D)\ * ]]; then
+    builtin compadd "$@"
+    return $?
+  fi
+  typeset -a __hits __dscr __tmp
+  if (( $@[(I)-d] )); then
+    __tmp=${@[$[${@[(i)-d]}+1]]}
+    if [[ $__tmp == \(* ]]; then
+      eval "__dscr=$__tmp"
+    else
+      __dscr=("${(@P)__tmp}")
+    fi
+  fi
+  builtin compadd -A __hits -D __dscr "$@"
+  setopt localoptions norcexpandparam extendedglob
+  typeset -A apre hpre hsuf asuf
+  zparseopts -E P:=apre p:=hpre S:=asuf s:=hsuf
+  [[ -n $__hits ]] || return
+  local i
+  for i in {1..$#__hits}; do
+    echo -E - $IPREFIX$apre$hpre$__hits[$i]$hsuf$asuf
+  done
+}
+echo ok
+`
+
 // TestZshCompletion completes command lines in a real interactive zsh, through
-// testdata/zsh/capture.zsh.
+// zshCapture.
 func TestZshCompletion(t *testing.T) {
 	zsh := lookShell(t, "zsh")
 	fpath := t.TempDir()
 	if err := os.WriteFile(filepath.Join(fpath, "_leaker"), []byte(completionScript(t, "zsh")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	capture, err := filepath.Abs(filepath.Join("testdata", "zsh", "capture.zsh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	init := filepath.Join(filepath.Dir(capture), "init.zsh")
+	capture := writeTemp(t, "capture.zsh", zshCapture)
+	init := writeTemp(t, "init.zsh", zshInit)
 	dir := completionDir(t)
 
 	complete := func(line string) []string {

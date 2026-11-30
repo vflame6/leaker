@@ -302,6 +302,8 @@ func TestEnumerateMultipleTargets_NoValidTargetIsConfigError(t *testing.T) {
 	}{
 		{sources.TypeEmail, "notanemail\n"},
 		{sources.TypeEmail, ""},
+		{sources.TypeEmail, "\n   \n\n"}, // blank lines only
+		{sources.TypeDomain, "not a domain\n"},
 		{sources.TypePhone, "12345\n"},
 		{sources.TypePhone, "abc\n"},
 	} {
