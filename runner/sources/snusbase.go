@@ -99,7 +99,7 @@ func (s *Snusbase) Search(ctx context.Context, q Query, session *Session, emit f
 	// --- Step 1: Main search ---
 	logger.Debugf("Snusbase: searching for %s", target)
 	searchBody, err := s.snusbasePost(ctx, session, apiKey,
-		"https://api.snusbase.com/data/search",
+		"https://api.snusbase.ge/data/search",
 		snusbaseSearchRequest{
 			Terms: []string{target},
 			Types: searchTypes,
@@ -161,7 +161,7 @@ func (s *Snusbase) Search(ctx context.Context, q Query, session *Session, emit f
 	// the username field in combolists (user:pass format).
 	logger.Debugf("Snusbase: combo-lookup for %s", target)
 	comboBody, err := s.snusbasePost(ctx, session, apiKey,
-		"https://api.snusbase.com/tools/combo-lookup",
+		"https://api.snusbase.ge/tools/combo-lookup",
 		snusbaseSearchRequest{
 			Terms:   []string{target},
 			Types:   []string{"username"},
@@ -206,7 +206,7 @@ func (s *Snusbase) Search(ctx context.Context, q Query, session *Session, emit f
 		}
 		logger.Debugf("Snusbase: hash-lookup for %d hash(es)", len(hashes))
 		hashBody, err := s.snusbasePost(ctx, session, apiKey,
-			"https://api.snusbase.com/tools/hash-lookup",
+			"https://api.snusbase.ge/tools/hash-lookup",
 			map[string]interface{}{
 				"terms":    hashes,
 				"types":    []string{"hash"},
@@ -246,7 +246,7 @@ func (s *Snusbase) Search(ctx context.Context, q Query, session *Session, emit f
 		}
 		logger.Debugf("Snusbase: ip-whois for %d IP(s)", len(ips))
 		whoisBody, err := s.snusbasePost(ctx, session, apiKey,
-			"https://api.snusbase.com/tools/ip-whois",
+			"https://api.snusbase.ge/tools/ip-whois",
 			map[string]interface{}{
 				"terms": ips,
 			})
