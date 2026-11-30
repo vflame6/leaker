@@ -22,9 +22,6 @@ import (
 type Flare struct {
 	apiKeys []string
 
-	// baseURL overrides the API root (tests only).
-	baseURL string
-
 	mu     sync.Mutex
 	tokens map[string]flareToken // by API key
 }
@@ -129,7 +126,7 @@ func (s *Flare) token(ctx context.Context, session *Session, apiKey string) (str
 		return cached.value, nil
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.root()+"/tokens/generate", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, flareBaseURL+"/tokens/generate", nil)
 	if err != nil {
 		return "", err
 	}
@@ -169,7 +166,7 @@ func (s *Flare) fetchPage(ctx context.Context, session *Session, token string, s
 	if err != nil {
 		return page, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.root()+"/astp/v2/credentials/_search", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, flareBaseURL+"/astp/v2/credentials/_search", bytes.NewReader(body))
 	if err != nil {
 		return page, err
 	}
@@ -224,13 +221,6 @@ func (s *Flare) itemToResult(item flareItem) Result {
 		r.SetExtra("auth_domains", strings.Join(domains, ", "))
 	}
 	return r
-}
-
-func (s *Flare) root() string {
-	if s.baseURL != "" {
-		return strings.TrimRight(s.baseURL, "/")
-	}
-	return flareBaseURL
 }
 
 // Types: Flare's credential queries take a domain or an email address.

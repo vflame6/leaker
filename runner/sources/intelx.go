@@ -20,9 +20,6 @@ import (
 
 type IntelX struct {
 	apiKeys []intelxKey
-
-	// pollDelay overrides MinInterval between result polls (tests only).
-	pollDelay time.Duration
 }
 
 // intelxKey holds a parsed HOST:API_KEY pair.
@@ -147,12 +144,12 @@ func (s *IntelX) Search(ctx context.Context, q Query, session *Session, emit fun
 	// Collect all records first, then fetch file contents
 	var allRecords []intelxResultRecord
 
-	// Poll for results (up to 10 attempts, pollInterval apart)
+	// Poll for results (up to 10 attempts, MinInterval apart)
 	for attempt := 0; attempt < 10; attempt++ {
 		select {
 		case <-ctx.Done():
 			return stats, ctx.Err()
-		case <-time.After(s.pollInterval()):
+		case <-time.After(s.MinInterval()):
 		}
 
 		logger.Debugf("Sending a request for IntelX poll attempt %d", attempt)
@@ -612,12 +609,4 @@ func (s *IntelX) HasKeys() bool {
 // MinInterval returns the minimum time between two requests to the source.
 func (s *IntelX) MinInterval() time.Duration {
 	return time.Second
-}
-
-// pollInterval is the pause before each result poll.
-func (s *IntelX) pollInterval() time.Duration {
-	if s.pollDelay > 0 {
-		return s.pollDelay
-	}
-	return s.MinInterval()
 }

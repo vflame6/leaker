@@ -15,9 +15,6 @@ import (
 // Shared DarkEye code is in darkeye.go.
 type BreachHouse struct {
 	apiKeys []string
-
-	// baseURL overrides the API root (tests only).
-	baseURL string
 }
 
 const (
@@ -50,7 +47,7 @@ func (s *BreachHouse) fetch(ctx context.Context, session *Session, q Query, apiK
 	values := url.Values{}
 	values.Set("q", domain)
 	values.Set("limit", strconv.Itoa(limit))
-	endpoint := s.root() + "/search?" + values.Encode()
+	endpoint := breachHouseBaseURL + "/search?" + values.Encode()
 
 	body, err := darkEyeGet(ctx, session, breachHouseName, endpoint, apiKey, s.apiKeys)
 	if err != nil {
@@ -104,13 +101,6 @@ func breachHouseEntries(raw json.RawMessage) []json.RawMessage {
 		return wrapped.Results
 	}
 	return nil
-}
-
-func (s *BreachHouse) root() string {
-	if s.baseURL != "" {
-		return strings.TrimRight(s.baseURL, "/")
-	}
-	return breachHouseBaseURL
 }
 
 // Types: Breach House searches by domain only.

@@ -21,9 +21,6 @@ import (
 // checked against a live key.
 type SpyCloud struct {
 	apiKeys []string
-
-	// baseURL overrides the API root (tests only).
-	baseURL string
 }
 
 const (
@@ -78,7 +75,7 @@ func (s *SpyCloud) Search(ctx context.Context, q Query, session *Session, emit f
 		return newStats(), nil
 	}
 	// Some servers read "+" in a path as a space; jane+tag@ must stay intact.
-	endpoint := s.root() + "/breach/data/" + path + "/" + strings.ReplaceAll(url.PathEscape(q.Target), "+", "%2B")
+	endpoint := spyCloudBaseURL + "/breach/data/" + path + "/" + strings.ReplaceAll(url.PathEscape(q.Target), "+", "%2B")
 
 	// Pages hold 1,000 records; the cursor says whether another follows.
 	p := newPager(q, s.Limits())
@@ -222,13 +219,6 @@ func spyCloudError(err error) error {
 		return withKind(err, ErrQuota)
 	}
 	return err
-}
-
-func (s *SpyCloud) root() string {
-	if s.baseURL != "" {
-		return strings.TrimRight(s.baseURL, "/")
-	}
-	return spyCloudBaseURL
 }
 
 // Types: SpyCloud has no keyword search; IP searches have no leaker type.

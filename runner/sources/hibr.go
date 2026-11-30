@@ -15,9 +15,6 @@ import (
 // Shared DarkEye code is in darkeye.go.
 type HIBR struct {
 	apiKeys []string
-
-	// baseURL overrides the API root (tests only).
-	baseURL string
 }
 
 // Every page counts as one request against the key's quota; --max-requests
@@ -66,7 +63,7 @@ func (s *HIBR) fetch(ctx context.Context, session *Session, q Query, apiKey, dom
 			return records, p.stats(), err
 		}
 
-		endpoint := s.root() + "/api/metadata/domain/" + url.PathEscape(domain)
+		endpoint := hibrBaseURL + "/api/metadata/domain/" + url.PathEscape(domain)
 		if page > 1 {
 			endpoint += "/" + strconv.Itoa(page)
 		}
@@ -121,13 +118,6 @@ func (s *HIBR) fetch(ctx context.Context, session *Session, q Query, apiKey, dom
 			return records, p.stats(), nil
 		}
 	}
-}
-
-func (s *HIBR) root() string {
-	if s.baseURL != "" {
-		return strings.TrimRight(s.baseURL, "/")
-	}
-	return hibrBaseURL
 }
 
 // Types: HIBR searches by domain only.
