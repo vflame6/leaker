@@ -19,7 +19,7 @@ COPY $TARGETPLATFORM/leaker /usr/local/bin/leaker
 
 # Build from source. Only what the build needs is copied, so the build context
 # needs no .dockerignore; a new top-level package needs a COPY line here.
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 ENV CGO_ENABLED=0
 WORKDIR /app
 COPY go.mod go.sum ./
