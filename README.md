@@ -133,11 +133,10 @@ Go 1.26 or later:
 go install -v github.com/vflame6/leaker@latest
 ```
 
-Homebrew, macOS and Linux:
+Homebrew (macOS and Linux):
 
 ```shell
-brew tap vflame6/leaker https://github.com/vflame6/leaker
-brew install --cask vflame6/leaker/leaker
+brew install leaker
 ```
 
 Docker:
